@@ -28,13 +28,10 @@ jobs:
         include:
           - os: ubuntu-latest
             generator: Unix Makefiles
-            shell: bash
           - os: windows-2022
             generator: Visual Studio 17 2022
-            shell: bash
           - os: windows-latest
             generator: MinGW Makefiles
-            shell: msys2 {0}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -66,5 +63,9 @@ jobs:
           update: true
           install: mingw-w64-x86_64-gcc mingw-w64-x86_64-cmake mingw-w64-x86_64-make mingw-w64-x86_64-python mingw-w64-x86_64-openssl
       - name: Build native consumers and run local fixtures
-        shell: ${{ matrix.shell }}
+        if: matrix.generator != 'MinGW Makefiles'
         run: cmake "-DGENERATOR=${{ matrix.generator }}" -P tests/native_ci.cmake
+      - name: Build MinGW consumers and run local fixtures
+        if: matrix.generator == 'MinGW Makefiles'
+        shell: msys2 {0}
+        run: cmake "-DGENERATOR=MinGW Makefiles" -P tests/native_ci.cmake
