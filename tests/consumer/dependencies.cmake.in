@@ -1,0 +1,9 @@
+# This file stays in the test build. The exported SDK contains no host paths.
+set(use_kurlyk @PROXYQ_ENABLE_KURLYK@)
+set(use_providers @PROXYQ_BUILD_PROVIDERS@)
+list(APPEND CMAKE_PREFIX_PATH [==[@CMAKE_PREFIX_PATH@]==])
+set(PROXYQ_TEST_KURLYK_SOURCE_DIR [==[@PROXYQ_TEST_KURLYK_SOURCE_DIR@]==])
+set(KURLYK_ASIO_INCLUDE_DIR [==[@KURLYK_ASIO_INCLUDE_DIR@]==])
+set(kurlyk_DIR [==[@kurlyk_DIR@]==])
+set(CURL_DIR [==[@CURL_DIR@]==])
+set(nlohmann_json_DIR [==[@nlohmann_json_DIR@]==])

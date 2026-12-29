@@ -1,0 +1,71 @@
+name: C++17 diagnostics
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+
+jobs:
+  core:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-2022]
+        config: [Debug, Release]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure the offline core
+        run: cmake -S . -B tmp/agent-work/core -DCMAKE_BUILD_TYPE=${{ matrix.config }} -DCMAKE_INSTALL_INCLUDEDIR=sdk/headers
+      - name: Build tests, headers and example
+        run: cmake --build tmp/agent-work/core --config ${{ matrix.config }} --parallel 2
+      - name: Check semantics, cancellation and relocated consumer
+        run: ctest --test-dir tmp/agent-work/core -C ${{ matrix.config }} --output-on-failure
+
+  native:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            generator: Unix Makefiles
+          - os: windows-2022
+            generator: Visual Studio 17 2022
+          - os: windows-latest
+            generator: MinGW Makefiles
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: LimiNode/kurlyk
+          ref: 8998ca6f167f7bfc6e34742149cbeafc2900eb7c
+          path: tmp/agent-work/kurlyk
+      - uses: actions/checkout@v4
+        with:
+          repository: nlohmann/json
+          ref: 55f93686c01528224f448c19128836e7df245f72
+          path: tmp/agent-work/json
+      - name: Prepare full Linux host
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libcurl4-openssl-dev libssl-dev openssl
+          git -C tmp/agent-work/kurlyk submodule update --init --depth 1 -- external/asio external/Simple-WebSocket-Server
+      - uses: actions/checkout@v4
+        if: runner.os == 'Windows'
+        with:
+          repository: curl/curl
+          ref: e84766b621302deca6061aa5687a24e73bfaabbe
+          path: tmp/agent-work/curl
+      - uses: msys2/setup-msys2@v2
+        if: matrix.generator == 'MinGW Makefiles'
+        with:
+          msystem: MINGW64
+          update: true
+          install: mingw-w64-x86_64-gcc mingw-w64-x86_64-cmake mingw-w64-x86_64-make mingw-w64-x86_64-python mingw-w64-x86_64-openssl
+      - name: Build native consumers and run local fixtures
+        if: matrix.generator != 'MinGW Makefiles'
+        run: cmake "-DGENERATOR=${{ matrix.generator }}" -P tests/native_ci.cmake
+      - name: Build MinGW consumers and run local fixtures
+        if: matrix.generator == 'MinGW Makefiles'
+        shell: msys2 {0}
+        run: cmake "-DGENERATOR=MinGW Makefiles" -P tests/native_ci.cmake
