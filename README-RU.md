@@ -50,6 +50,8 @@ target_link_libraries(app PRIVATE proxyq::proxyq)
 
 Для обоих дополнительных компонентов вызовите `find_package(proxyq CONFIG REQUIRED COMPONENTS providers kurlyk)`. Цели `nlohmann_json::nlohmann_json` (3.11+) и `kurlyk::kurlyk` (1.2.1) предоставляет родительский проект или установленные пакеты. Ядру нужны только C++17 и системные потоки. Сборка не скачивает зависимости. Для сетевых тестов понадобятся Python 3 и утилита OpenSSL, которая создаёт временный сертификат стенда.
 
+Если в том же процессе работает RateWeaver, сначала [подключите полный Kurlyk](docs/kurlyk.md#sharing-kurlyk-with-rateweaver) в родительском проекте. В примере CMake проверяет выбранную цель до сборки приложения.
+
 ## Выбор проверки
 
 - Для проверки только цели оставьте список `providers` пустым либо задайте `provider_budget = 0`. Для получения только IP не задавайте `target` либо укажите `target_budget = 0`.

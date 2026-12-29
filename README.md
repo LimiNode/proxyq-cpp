@@ -50,6 +50,8 @@ target_link_libraries(app PRIVATE proxyq::proxyq)
 
 For both optional components, use `find_package(proxyq CONFIG REQUIRED COMPONENTS providers kurlyk)`. Provide `nlohmann_json::nlohmann_json` (3.11+) and `kurlyk::kurlyk` (1.2.1) through the parent or installed packages. The core needs only C++17 and system threads. The build downloads no dependencies. Native tests use Python 3 and the OpenSSL command-line tool to create a temporary local certificate.
 
+When using RateWeaver in the same process, [select full Kurlyk first](docs/kurlyk.md#sharing-kurlyk-with-rateweaver) in the parent project. The example checks the selected target before building the application.
+
 ## Choosing a check
 
 - Leave `providers` empty or set `provider_budget = 0` for target-only operation. Omit `target` or set `target_budget = 0` for IP only.
