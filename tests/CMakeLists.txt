@@ -17,12 +17,18 @@ function(proxyq_header name target)
     target_link_libraries(proxyq_header_${unit} PRIVATE "${target}")
 endfunction()
 
-foreach(header types statistics detail/evidence detail/series ProxyService proxyq)
+foreach(header types statistics detail/address detail/evidence detail/series ProxyService proxyq)
     proxyq_header("${header}" proxyq::proxyq)
 endforeach()
 proxyq_test(semantics)
 proxyq_test(operations)
 proxyq_test(target_statistics)
+
+if(TARGET proxyq::providers)
+    proxyq_header(providers proxyq::providers)
+    proxyq_test(provider_tests proxyq::providers)
+    target_compile_definitions(proxyq_provider_tests PRIVATE PROXYQ_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
+endif()
 
 if(TARGET proxyq::kurlyk)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
@@ -52,10 +58,11 @@ if(TARGET proxyq_compare)
     add_test(NAME proxyq_compare COMMAND proxyq_compare)
 endif()
 if(PROXYQ_INSTALL)
+    configure_file(consumer/dependencies.cmake.in "${PROJECT_BINARY_DIR}/consumer-deps.cmake" @ONLY)
     add_test(NAME proxyq_installed_consumer COMMAND "${CMAKE_COMMAND}"
         "-DROOT=${PROJECT_BINARY_DIR}" "-DGENERATOR=${CMAKE_GENERATOR}"
         "-DPLATFORM=${CMAKE_GENERATOR_PLATFORM}" "-DCOMPILER=${CMAKE_CXX_COMPILER}"
         "-DCONFIG=$<IF:$<BOOL:$<CONFIG>>,$<CONFIG>,Release>"
         "-DINCLUDEDIR=${CMAKE_INSTALL_INCLUDEDIR}" -P "${CMAKE_CURRENT_SOURCE_DIR}/install.cmake")
-    set_tests_properties(proxyq_installed_consumer PROPERTIES TIMEOUT 180)
+    set_tests_properties(proxyq_installed_consumer PROPERTIES TIMEOUT 420)
 endif()
