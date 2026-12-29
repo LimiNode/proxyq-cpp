@@ -14,6 +14,8 @@ namespace proxyq::providers {
 
         /// \brief Extract only the documented fields. Address validation is shared with custom parsers.
         inline ParsedIp decode(std::string_view body, const char* ip_key, const char* country_key = nullptr) {
+            // The JSON lexer can treat a raw NUL after an object as end of input.
+            if (body.find('\0') != std::string_view::npos) return {{}, FailureKind::InvalidResponse};
             ParsedIp result;
             // A DOM alone would silently retain the last occurrence of a repeated key.
             bool has_address = false;

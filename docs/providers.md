@@ -21,7 +21,9 @@ plan.provider_budget = 2;
 - `CrossCheck` queries distinct operator IDs and distinct configured URLs within budget. The host must identify aliases of the same operator honestly. Confirmation needs two usable independent observations in one address family. One eligible operator, one attempt or only an IPv4/IPv6 pair yields `Insufficient`. Different addresses in one family or different known countries for one address yield a conflict. An unverified, direct or failed observation contributes no address.
 - Surrounding whitespace is trimmed. IPv4 uses dotted decimal. IPv6 uses lower-case hexadecimal and compressed zeroes, including a hexadecimal suffix for IPv4-mapped addresses. A list, zone, port, invalid literal or absent address cannot identify an exit. Country codes are uppercased. Missing, malformed, `XX` and `ZZ` codes give no country.
 
-Built-in parsers require each field they use to occur at most once in the root object. This applies to decoded JSON names, even if the two values match. Nested fields and unused metadata do not participate. A duplicate consumes one attempt with `InvalidResponse`, contributes no address or country, and adds no successful cache entry. `Auto` may try the next provider within budget. A single valid operator in `CrossCheck` yields `Insufficient`. Custom parsers own their schema checks.
+Built-in parsers require each field they use to occur at most once in the root object. This applies to decoded JSON names, even if the two values match. Nested fields and unused metadata do not participate. A raw NUL anywhere in the body invalidates the response, even after a complete object. The JSON escape `\u0000` is valid in unused string metadata.
+
+Either a duplicate selected field or a raw NUL consumes one attempt with `InvalidResponse`, contributes no address or country, and adds no successful cache entry. `Auto` may try the next provider within budget. A single valid operator in `CrossCheck` yields `Insufficient`. Custom parsers own their schema checks.
 
 ## Sources and limits
 

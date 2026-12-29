@@ -3,6 +3,7 @@
 #include "check.hpp"
 
 #include <chrono>
+#include <cstddef>
 #include <fstream>
 #include <iterator>
 #include <stdexcept>
@@ -91,6 +92,65 @@ namespace {
         }
     }
 
+    /// \brief Require one complete response even if the body contains a raw zero.
+    void response_length() {
+        for (const auto& source : {sources::ipify(), sources::httpbin(), sources::country_is(), sources::myip()}) {
+            const auto body = read_fixture(source.id);
+            CHECK(source.parse(body + " \t\r\n").failure == FailureKind::None);
+            for (const auto& damaged : {body + '\0', body + '\0' + body}) {
+                const auto parsed = source.parse(damaged);
+                CHECK(parsed.failure == FailureKind::InvalidResponse);
+                CHECK(parsed.info.address.empty() && parsed.info.country.empty());
+            }
+        }
+        const auto escaped = sources::ipify().parse(R"({"ip":"192.0.2.1","meta":"\u0000"})");
+        CHECK(escaped.failure == FailureKind::None && escaped.info.address == "192.0.2.1");
+    }
+
+    void check_rejected_attempt(const ProxyService& service, const proxyq::ProxyConfig& profile,
+                                const proxyq::HttpObservation& first) {
+        CHECK(first.id.endpoint_id == "country.is");
+        CHECK(first.failure == FailureKind::InvalidResponse && !first.success());
+        CHECK(first.ip.address.empty() && first.ip.country.empty());
+        CHECK(!service.cached_ip(profile, first.id.endpoint_id, std::chrono::seconds(60)));
+        const auto stats = service.stats(proxyq::Endpoint::Provider, first.id.endpoint_id);
+        CHECK(stats.attempts == 1 && stats.successes == 0);
+    }
+
+    void cross_check_with_reserve() {
+        auto plan = fixture::plan();
+        plan.target.reset();
+        plan.mode = proxyq::CheckMode::CrossCheck;
+        plan.required = IpRequirement::AddressAndCountry;
+        auto reserve = sources::myip();
+        reserve.id = reserve.operator_id = "reserve";
+        reserve.url = "https://reserve.invalid/exit";
+        plan.providers = {sources::country_is(), sources::myip(), reserve};
+        for (const std::size_t budget : {1u, 2u, 3u}) {
+            plan.provider_budget = budget;
+            ProxyService service([](const Request& req) {
+                auto reply = fixture::success(req);
+                reply.observation.ip = {};
+                if (req.id.endpoint_id == "country.is") {
+                    reply.body = read_fixture("country.is") + '\0' + R"({"ip":"192.0.2.2","country":"DE"})";
+                } else {
+                    reply.body = read_fixture("myip");
+                }
+                return reply;
+            });
+            const auto report = service.check(plan);
+            CHECK(report.provider_results.size() == budget && report.discrepancies.empty());
+            check_rejected_attempt(service, plan.proxy, report.provider_results.front());
+            CHECK(report.ip_status == (budget == 3 ? IpStatus::Complete : IpStatus::Insufficient));
+            CHECK(service.stats(proxyq::Endpoint::Provider, "reserve").attempts == (budget == 3 ? 1u : 0u));
+            for (std::size_t i = 1; i < budget; ++i) {
+                const auto& valid = report.provider_results[i];
+                CHECK(valid.success() && valid.ip.address == "192.0.2.1" && valid.ip.country == "NL");
+                CHECK(service.cached_ip(plan.proxy, valid.id.endpoint_id, std::chrono::seconds(60)));
+            }
+        }
+    }
+
     void duplicate_keys() {
         const auto invalid = [](const proxyq::ProviderConfig& source, std::string_view input) {
             const auto parsed = source.parse(input);
@@ -120,7 +180,8 @@ namespace {
         plan.target.reset();
         plan.providers = {sources::country_is(), sources::myip()};
         plan.required = IpRequirement::AddressAndCountry;
-        for (const std::string input : {
+        for (const auto& input : std::vector<std::string>{
+             std::string(R"({"ip":"192.0.2.2","country":"NL"})") + '\0' + "{}",
              R"({"ip":"192.0.2.1","ip":"192.0.2.2","country":"NL"})",
              R"({"ip":"192.0.2.2","ip":"192.0.2.1","country":"NL"})",
              R"({"ip":"192.0.2.2","country":"DE","country":"NL"})",
@@ -136,12 +197,7 @@ namespace {
                 });
                 const auto report = service.check(plan);
                 CHECK(report.provider_results.size() == 2 && report.discrepancies.empty());
-                const auto& first = report.provider_results.front();
-                CHECK(first.failure == FailureKind::InvalidResponse && !first.success());
-                CHECK(first.ip.address.empty() && first.ip.country.empty());
-                CHECK(!service.cached_ip(plan.proxy, "country.is", std::chrono::seconds(60)));
-                const auto stats = service.stats(proxyq::Endpoint::Provider, "country.is");
-                CHECK(stats.attempts == 1 && stats.successes == 0);
+                check_rejected_attempt(service, plan.proxy, report.provider_results.front());
                 CHECK(report.provider_results.back().success());
                 CHECK(report.ip_status == (mode == proxyq::CheckMode::Auto ?
                     IpStatus::Complete : IpStatus::Insufficient));
@@ -198,6 +254,8 @@ int main() {
     return fixture::run([] {
         source_contracts();
         fallback_and_partial();
+        response_length();
+        cross_check_with_reserve();
         duplicate_keys();
         ambiguous_evidence();
         duplicate_with_limited_budget();
