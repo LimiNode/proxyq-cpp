@@ -91,6 +91,81 @@ namespace {
         }
     }
 
+    void duplicate_keys() {
+        const auto invalid = [](const proxyq::ProviderConfig& source, std::string_view input) {
+            const auto parsed = source.parse(input);
+            CHECK(parsed.failure == FailureKind::InvalidResponse);
+            CHECK(parsed.info.address.empty() && parsed.info.country.empty());
+        };
+        invalid(sources::httpbin(), R"({"origin":"192.0.2.1","origi\u006e":"192.0.2.2"})");
+        invalid(sources::ipify(), R"({"ip":"192.0.2.1","i\u0070":"192.0.2.1"})");
+        invalid(sources::myip(), R"({"ip":"192.0.2.2","cc":"DE","cc":"NL"})");
+        invalid(sources::myip(), R"({"cc":"NL","ip":null,"ip":"192.0.2.2"})");
+        invalid(sources::country_is(), R"({"country":"NL","ip":"192.0.2.1","coun\u0074ry":null})");
+
+        // Nested keys and unused metadata are outside the selected provider's schema.
+        const auto nested = sources::country_is().parse(
+            R"({"meta":[{"ip":"192.0.2.3","country":"DE"}],"ip":"192.0.2.2","country":"NL",)"
+            R"("extra":{"ip":"192.0.2.1","country":"BE"}})");
+        CHECK(nested.failure == FailureKind::None);
+        CHECK(nested.info.address == "192.0.2.2" && nested.info.country == "NL");
+        const auto address = sources::ipify().parse(
+            R"({"country":"DE","i\u0070":"192.0.2.1","country":"NL"})");
+        CHECK(address.failure == FailureKind::None);
+        CHECK(address.info.address == "192.0.2.1" && address.info.country.empty());
+    }
+
+    void ambiguous_evidence() {
+        auto plan = fixture::plan();
+        plan.target.reset();
+        plan.providers = {sources::country_is(), sources::myip()};
+        plan.required = IpRequirement::AddressAndCountry;
+        for (const std::string input : {
+             R"({"ip":"192.0.2.1","ip":"192.0.2.2","country":"NL"})",
+             R"({"ip":"192.0.2.2","ip":"192.0.2.1","country":"NL"})",
+             R"({"ip":"192.0.2.2","country":"DE","country":"NL"})",
+             R"({"ip":"192.0.2.2","country":"NL","country":"DE"})"}) {
+            for (const auto mode : {proxyq::CheckMode::Auto, proxyq::CheckMode::CrossCheck}) {
+                plan.mode = mode;
+                plan.provider_budget = 2;
+                ProxyService service([&input](const Request& req) {
+                    auto reply = fixture::success(req);
+                    reply.body = req.id.endpoint_id == "country.is" ? input :
+                        R"({"ip":"192.0.2.2","cc":"NL"})";
+                    return reply;
+                });
+                const auto report = service.check(plan);
+                CHECK(report.provider_results.size() == 2 && report.discrepancies.empty());
+                const auto& first = report.provider_results.front();
+                CHECK(first.failure == FailureKind::InvalidResponse && !first.success());
+                CHECK(first.ip.address.empty() && first.ip.country.empty());
+                CHECK(!service.cached_ip(plan.proxy, "country.is", std::chrono::seconds(60)));
+                const auto stats = service.stats(proxyq::Endpoint::Provider, "country.is");
+                CHECK(stats.attempts == 1 && stats.successes == 0);
+                CHECK(report.provider_results.back().success());
+                CHECK(report.ip_status == (mode == proxyq::CheckMode::Auto ?
+                    IpStatus::Complete : IpStatus::Insufficient));
+            }
+        }
+    }
+
+    void duplicate_with_limited_budget() {
+        auto plan = fixture::plan();
+        plan.target.reset();
+        plan.mode = proxyq::CheckMode::Auto;
+        plan.provider_budget = 1;
+        plan.providers = {sources::httpbin(), sources::ipify()};
+        ProxyService service([](const Request& req) {
+            auto reply = fixture::success(req);
+            reply.body = R"({"origin":"192.0.2.1","origin":"192.0.2.2"})";
+            return reply;
+        });
+        const auto report = service.check(plan);
+        CHECK(report.ip_status == IpStatus::Insufficient && report.provider_results.size() == 1);
+        CHECK(report.provider_results.front().failure == FailureKind::InvalidResponse);
+        CHECK(service.stats(proxyq::Endpoint::Provider, "ipify").attempts == 0);
+    }
+
     void custom() {
         auto plan = fixture::plan();
         plan.target.reset();
@@ -123,6 +198,9 @@ int main() {
     return fixture::run([] {
         source_contracts();
         fallback_and_partial();
+        duplicate_keys();
+        ambiguous_evidence();
+        duplicate_with_limited_budget();
         custom();
     });
 }

@@ -15,8 +15,26 @@ namespace proxyq::providers {
         /// \brief Extract only the documented fields. Address validation is shared with custom parsers.
         inline ParsedIp decode(std::string_view body, const char* ip_key, const char* country_key = nullptr) {
             ParsedIp result;
-            const auto json = nlohmann::json::parse(body.begin(), body.end(), nullptr, false);
-            if (!json.is_object()) return {{}, FailureKind::InvalidResponse};
+            // A DOM alone would silently retain the last occurrence of a repeated key.
+            bool has_address = false;
+            bool has_country = false;
+            bool is_ambiguous = false;
+            const auto observe_key = [ip_key, country_key, &has_address, &has_country, &is_ambiguous](
+                int depth, nlohmann::json::parse_event_t event, nlohmann::json& value) {
+                if (depth == 1 && event == nlohmann::json::parse_event_t::key) {
+                    const auto& key = value.get_ref<const std::string&>();
+                    if (key == ip_key) {
+                        if (has_address) is_ambiguous = true;
+                        has_address = true;
+                    } else if (country_key && key == country_key) {
+                        if (has_country) is_ambiguous = true;
+                        has_country = true;
+                    }
+                }
+                return true;
+            };
+            const auto json = nlohmann::json::parse(body.begin(), body.end(), observe_key, false);
+            if (is_ambiguous || !json.is_object()) return {{}, FailureKind::InvalidResponse};
             const auto address = json.find(ip_key);
             if (address == json.end() || address->is_null()) return {{}, FailureKind::MissingData};
             if (!address->is_string()) return {{}, FailureKind::InvalidResponse};
