@@ -1,5 +1,6 @@
 #pragma once
 
+#include <proxyq/detail/address.hpp>
 #include <proxyq/types.hpp>
 
 #include <algorithm>
@@ -9,13 +10,6 @@
 #include <string>
 #include <string_view>
 #include <vector>
-
-#if defined(_WIN32)
-#  include <winsock2.h>
-#  include <ws2tcpip.h>
-#else
-#  include <arpa/inet.h>
-#endif
 
 namespace proxyq::detail {
 
@@ -29,15 +23,15 @@ namespace proxyq::detail {
     inline FailureKind normalize(IpInfo& ip) {
         ip.address = trim(ip.address);
         if (ip.address.empty()) return FailureKind::MissingData;
-        if (ip.address.find('\0') != std::string::npos) return FailureKind::InvalidResponse;
-        std::array<unsigned char, 16> binary{};
-        char formatted[INET6_ADDRSTRLEN]{};
-        const int family = ip.address.find(':') == std::string::npos ? AF_INET : AF_INET6;
-        if (inet_pton(family, ip.address.c_str(), binary.data()) != 1 ||
-            !inet_ntop(family, binary.data(), formatted, sizeof(formatted)))
-            return FailureKind::InvalidResponse;
-        ip.address = formatted;
-        ip.family = family == AF_INET ? AddressFamily::IPv4 : AddressFamily::IPv6;
+        if (ip.address.find(':') == std::string::npos) {
+            std::array<unsigned, 4> octets{};
+            if (!ipv4(ip.address, octets)) return FailureKind::InvalidResponse;
+            ip.family = AddressFamily::IPv4;
+        } else {
+            ip.address = ipv6(ip.address);
+            if (ip.address.empty()) return FailureKind::InvalidResponse;
+            ip.family = AddressFamily::IPv6;
+        }
 
         ip.country = trim(ip.country);
         for (auto& ch : ip.country) {

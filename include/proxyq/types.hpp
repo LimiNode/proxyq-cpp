@@ -97,9 +97,11 @@ namespace proxyq {
         Endpoint endpoint = Endpoint::Target;
         std::string endpoint_id;
         Method method = Method::Head;
+        std::uint64_t request_id = 0;
 
         bool operator==(const RequestId& other) const {
-            return generation == other.generation && attempt == other.attempt &&
+            return request_id == other.request_id && generation == other.generation &&
+                attempt == other.attempt &&
                 profile_id == other.profile_id && profile_revision == other.profile_revision &&
                 endpoint == other.endpoint && endpoint_id == other.endpoint_id && method == other.method;
         }
@@ -137,7 +139,8 @@ namespace proxyq {
         std::chrono::system_clock::time_point observed_at{};
 
         bool success() const noexcept {
-            return transport == TransportState::Used && failure == FailureKind::None;
+            return transport == TransportState::Used && failure == FailureKind::None &&
+                status_code >= 200 && status_code < 300;
         }
     };
 

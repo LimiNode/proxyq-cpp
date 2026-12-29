@@ -93,6 +93,21 @@ namespace {
         }
     }
 
+    void different_services() {
+        auto plan = fixture::plan();
+        plan.providers.clear();
+        ProxyService first(fixture::success);
+        const auto original = first.check(plan).target_results.at(0);
+        ProxyService second([&](const Request& req) {
+            proxyq::Reply stale(req);
+            stale.observation = original;
+            return stale;
+        });
+        const auto sample = second.check(plan).target_results.at(0);
+        CHECK(sample.id.generation == original.id.generation && sample.id.attempt == original.id.attempt);
+        CHECK(sample.id.request_id != original.id.request_id && sample.failure == FailureKind::WrongRequest);
+    }
+
     void collection_modes() {
         auto plan = fixture::plan();
         plan.target.reset();
@@ -159,6 +174,23 @@ namespace {
         const auto partial = unavailable.check(plan);
         CHECK(partial.target_results.at(0).success() && partial.ip_status == IpStatus::Insufficient);
         CHECK(partial.provider_results.size() == 2 && partial.provider_results[1].failure == FailureKind::Unavailable);
+    }
+
+    void normalization() {
+        for (const auto& pair : std::vector<std::pair<std::string, std::string>>{
+                {" 192.0.2.7 ", "192.0.2.7"}, {"0:0:0:0:0:0:0:0", "::"}, {"::1", "::1"},
+                {"2001:DB8::", "2001:db8::"}, {"::ffff:192.0.2.1", "::ffff:c000:201"},
+                {"1:0:0:2:0:0:3:4", "1::2:0:0:3:4"}, {"1:2:3:4:5:6:0:8", "1:2:3:4:5:6:0:8"}}) {
+            proxyq::IpInfo info;
+            info.address = pair.first;
+            CHECK(proxyq::detail::normalize(info) == FailureKind::None && info.address == pair.second);
+        }
+        for (const auto& address : {"01.2.3.4", "127.1", "1.1.1.1:80", ":::", "::0:0:", "1::2::3",
+                                    "::1:2:3:4:5:6:7:8", "1:2:3:4:5:6:7::1.2.3.4", "[::1]"}) {
+            proxyq::IpInfo info;
+            info.address = address;
+            CHECK(proxyq::detail::normalize(info) == FailureKind::InvalidResponse);
+        }
     }
 
     void cross_check() {
@@ -229,6 +261,13 @@ namespace {
         CHECK(retried.target_results.size() == 2 && retried.target_results[1].success());
         CHECK(retried.target_results[0].failure == FailureKind::MethodNotAllowed);
         CHECK(retried.target_results[1].id.method == Method::Get && retried.provider_results.size() == 1);
+        ProxyService direct([](const Request& req) {
+            auto reply = fixture::success(req);
+            reply.observation.transport = TransportState::Direct;
+            reply.observation.status_code = 405;
+            return reply;
+        });
+        CHECK(direct.check(plan).target_results.size() == 1);
         plan.target_budget = 1;
         CHECK(service.check(plan).target_results.size() == 1);
         for (auto item : {std::make_pair(401, FailureKind::Unauthorized), {403, FailureKind::Forbidden},
@@ -275,8 +314,10 @@ int main() {
     return fixture::run([] {
         separate_requests();
         reject_foreign_replies();
+        different_services();
         collection_modes();
         fallback();
+        normalization();
         cross_check();
         response_policy();
         rate_policy();

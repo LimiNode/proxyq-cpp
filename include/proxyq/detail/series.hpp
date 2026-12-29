@@ -167,7 +167,10 @@ namespace proxyq::detail {
                                            : EndpointKey{Endpoint::Provider, provider->id};
             if (!reserve(key, provider ? provider->min_interval : std::chrono::milliseconds(0))) return false;
             const auto& proxy = m_plan.proxy;
-            Request request{{generation(), ++m_attempt, proxy.id, proxy.revision, key.first, key.second, method},
+            // Local generation numbers can coincide in two services using the same transport.
+            static std::atomic<std::uint64_t> next_id{1};
+            Request request{{generation(), ++m_attempt, proxy.id, proxy.revision, key.first, key.second, method,
+                             next_id.fetch_add(1, std::memory_order_relaxed)},
                 target ? target->url : provider->url, target ? target->max_body_bytes : provider->max_body_bytes,
                 target ? target->timeout : provider->timeout, m_cancel};
             Reply reply(request);
@@ -192,6 +195,7 @@ namespace proxyq::detail {
         void check_target(const TargetConfig& target) {
             if (!attempt(&target, nullptr, target.method)) return;
             if (target.method == Method::Head && target.allow_get_after_405 && m_plan.target_budget > 1 &&
+                m_report.target_results.back().transport != TransportState::Direct &&
                 m_report.target_results.back().failure == FailureKind::MethodNotAllowed)
                 attempt(&target, nullptr, Method::Get);
         }
