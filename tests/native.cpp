@@ -47,7 +47,7 @@ namespace {
         const proxyq::ProxyConfig profile{"fixture"};
         const auto secure = "https" + base.substr(4) + "/tls";
         std::vector<proxyq::LocalEndpoint> permitted;
-        for (const std::string id : {"ok", "fallback", "redirect", "auth", "busy", "wait", "timeout"})
+        for (const std::string id : {"ok", "fallback", "redirect", "auth", "busy", "wait", "timeout", "queued"})
             permitted.push_back({Endpoint::Target, id, base + "/" + id, Method::Head});
         permitted.push_back({Endpoint::Target, "fallback", base + "/fallback", Method::Get});
         permitted.push_back({Endpoint::Target, "large", base + "/large", Method::Get});
@@ -112,9 +112,25 @@ namespace {
         large.target->method = Method::Get;
         large.target->max_body_bytes = 16;
         CHECK(run(large).target_results.at(0).failure == FailureKind::TooLarge);
+        if (host.manual) {
+            // Withhold process() until the local deadline expires. The queued request
+            // must stay cancelled when processing resumes for the next operation.
+            auto queued = plan("queued");
+            queued.target->timeout = milliseconds(250);
+            auto job = service.check_async(queued);
+            CHECK(job.result.wait_for(seconds(4)) == std::future_status::ready);
+            const auto expired = job.result.get();
+            CHECK(expired.target_results.size() == 1);
+            CHECK(expired.target_results.front().failure == FailureKind::Timeout);
+        }
+
+        // Give the server time to observe the request, then hold the socket open.
+        // The fixture verifies exactly one request and a peer close on timeout.
         auto timeout = plan("timeout");
-        timeout.target->timeout = milliseconds(250);
-        CHECK(run(timeout).target_results.at(0).failure == FailureKind::Timeout);
+        timeout.target->timeout = milliseconds(1500);
+        const auto timed_out = run(timeout);
+        CHECK(timed_out.target_results.size() == 1);
+        CHECK(timed_out.target_results.front().failure == FailureKind::Timeout);
 
         proxyq::CheckPlan ip;
         ip.proxy = profile;

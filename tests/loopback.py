@@ -64,8 +64,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 disconnected = True
             except TimeoutError:
                 disconnected = False
-            if disconnected and path == "/wait":
-                self.server.closed.set()
+            if disconnected:
+                closed = self.server.closed if path == "/wait" else self.server.timeout_closed
+                closed.set()
             self.close_connection = True
             return
         if path == "/fallback" and self.command == "HEAD":
@@ -92,12 +93,13 @@ def check(exe, cert, tls, manual, excluded):
         servers = [origin, proxy]
         threads = []
         authority = f"127.0.0.1:{origin.server_port}"
-        entered, closed = threading.Event(), threading.Event()
+        entered, closed, timeout_closed = threading.Event(), threading.Event(), threading.Event()
         for server in servers:
             server.tls = tls
             server.authority = authority
             server.calls = []
             server.entered, server.closed = entered, closed
+            server.timeout_closed = timeout_closed
             thread = threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True)
             thread.start()
             threads.append(thread)
@@ -111,6 +113,8 @@ def check(exe, cert, tls, manual, excluded):
             process = subprocess.run(command, env=environment, timeout=18, check=False)
             print("origin", origin.calls, "fixture", proxy.calls, flush=True)
             process.check_returncode()
+            if not excluded and not timeout_closed.wait(2):
+                raise RuntimeError("The timed-out connection remained open")
             expected_origin = [("HEAD", "/ok")] if excluded else [
                 ("GET", "/entered"), ("GET", "/closed"), ("GET", "/peer")]
             expected_proxy = [] if excluded else [
