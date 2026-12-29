@@ -1,0 +1,21 @@
+name: C++17 diagnostics
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+
+jobs:
+  core:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-2022]
+        config: [Debug, Release]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure the dependency-free core
+        run: cmake -S . -B tmp/agent-work/core -DCMAKE_BUILD_TYPE=${{ matrix.config }} -DCMAKE_INSTALL_INCLUDEDIR=sdk/headers
+      - name: Build tests, headers and example
+        run: cmake --build tmp/agent-work/core --config ${{ matrix.config }} --parallel 2
+      - name: Check semantics, cancellation and relocated consumer
+        run: ctest --test-dir tmp/agent-work/core -C ${{ matrix.config }} --output-on-failure
